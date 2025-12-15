@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { User, Room, Course, Difficulty, GameMode } from '../types';
+import { User, Room, Course, Difficulty, GameMode, SessionLog } from '../types';
 import { getRooms, getUsers, setupGameInRoom, getGameState } from '../services/storageService';
 import { getSequence, getLexiconSequence, getGameCategories, getGameLevels } from '../constants';
 import { generateCrossword } from '../services/crosswordGenerator';
 import { Button } from './Button';
-import { Play, LogOut, Coffee, TrendingUp, BookType, ArrowLeft, ChevronRight, List, Grid } from 'lucide-react';
+import { Play, LogOut, Coffee, TrendingUp, BookType, ArrowLeft, ChevronRight, List, Grid, History, X, Eye, Lightbulb } from 'lucide-react';
 
 interface LobbyProps {
   user: User;
@@ -25,6 +25,10 @@ export const Lobby: React.FC<LobbyProps> = ({ user, course, activeRoomId, onStar
   const [viewState, setViewState] = useState<ViewState>('DASHBOARD');
   const [selectedMode, setSelectedMode] = useState<GameMode | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  // History Modal
+  const [showHistory, setShowHistory] = useState(false);
+  const [selectedLog, setSelectedLog] = useState<SessionLog | null>(null);
 
   // Sync data
   useEffect(() => {
@@ -198,10 +202,26 @@ export const Lobby: React.FC<LobbyProps> = ({ user, course, activeRoomId, onStar
 
   const stats = currentUser.stats;
   const coffeeProgress = (stats.totalPoints % 1000) / 10;
-  const avgTime = stats.sessionsPlayed > 0 ? (stats.totalTimeSeconds / stats.sessionsPlayed).toFixed(1) : "0.0";
-  const errorRate = stats.totalPoints > 0 
-    ? ((stats.totalErrors / (stats.totalErrors + (stats.totalPoints/100))) * 100).toFixed(1) 
-    : "0.0";
+  
+  // Avg Time Calculation
+  const history = currentUser.sessionHistory;
+  const validSessions = history.filter(h => h.avgResponseTime !== undefined);
+  
+  let avgTime = "0.0";
+  if (validSessions.length > 0) {
+      const sum = validSessions.reduce((acc, sess) => acc + (sess.avgResponseTime || 0), 0);
+      avgTime = (sum / validSessions.length).toFixed(1);
+  } else if (stats.sessionsPlayed > 0) {
+      // Fallback for old data
+      avgTime = (stats.totalTimeSeconds / stats.sessionsPlayed).toFixed(1);
+  }
+
+  // Updated Calculation using totalClicks if available
+  const errorRate = (stats.totalClicks && stats.totalClicks > 0)
+    ? ((stats.totalErrors / stats.totalClicks) * 100).toFixed(1)
+    : (stats.totalPoints > 0 
+        ? ((stats.totalErrors / (stats.totalErrors + (stats.totalPoints/100))) * 100).toFixed(1) // Fallback for old data/Lexicon
+        : "0.0");
 
   return (
     <div className="max-w-6xl mx-auto p-6 space-y-8">
@@ -255,6 +275,11 @@ export const Lobby: React.FC<LobbyProps> = ({ user, course, activeRoomId, onStar
                           <p className="text-2xl font-bold text-green-600">{stats.totalPoints}</p>
                       </div>
                   </div>
+                  <div className="mt-6 pt-6 border-t border-gray-100">
+                      <Button variant="secondary" fullWidth onClick={() => setShowHistory(true)}>
+                          <History size={16}/> View History
+                      </Button>
+                  </div>
               </div>
           </div>
 
@@ -284,6 +309,130 @@ export const Lobby: React.FC<LobbyProps> = ({ user, course, activeRoomId, onStar
               {viewState === 'LEVEL_SELECT' && renderLevelSelect()}
           </div>
       </div>
+
+      {/* Session History Modal */}
+      {showHistory && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[80vh] flex flex-col">
+                  <div className="p-6 border-b flex justify-between items-center bg-gray-50 rounded-t-xl">
+                      <h2 className="text-xl font-bold text-rice-blue flex items-center gap-2">
+                          <History size={20}/> Session History
+                      </h2>
+                      <button onClick={() => { setShowHistory(false); setSelectedLog(null); }} className="text-gray-400 hover:text-gray-600">
+                          <X size={24}/>
+                      </button>
+                  </div>
+                  
+                  <div className="flex-1 overflow-hidden flex flex-col md:flex-row">
+                      {/* List */}
+                      <div className="w-full md:w-1/3 overflow-y-auto border-r border-gray-200">
+                          {currentUser.sessionHistory.length === 0 ? (
+                              <div className="p-8 text-center text-gray-400 italic">No games played yet.</div>
+                          ) : (
+                              <ul className="divide-y divide-gray-100">
+                                  {currentUser.sessionHistory.map(log => (
+                                      <li 
+                                          key={log.id} 
+                                          onClick={() => setSelectedLog(log)}
+                                          className={`p-4 cursor-pointer hover:bg-blue-50 transition ${selectedLog?.id === log.id ? 'bg-blue-50 border-l-4 border-rice-blue' : ''}`}
+                                      >
+                                          <div className="font-bold text-gray-800 text-sm">{log.game}</div>
+                                          <div className="text-xs text-gray-500">{log.category} - {log.level}</div>
+                                          <div className="text-xs text-gray-400 mt-1">{log.date}</div>
+                                          
+                                          {log.game === "Bio-Lexicon" ? (
+                                              <div className="flex gap-2 mt-1">
+                                                  {log.didRevealAll ? (
+                                                      <span className="text-xs font-bold text-red-500 bg-red-50 px-2 py-0.5 rounded">Revealed</span>
+                                                  ) : (
+                                                      <span className="text-xs font-bold text-green-500 bg-green-50 px-2 py-0.5 rounded">Solved</span>
+                                                  )}
+                                                  {log.hintsUsed !== undefined && log.hintsUsed > 0 && (
+                                                      <span className="text-xs text-yellow-600 bg-yellow-50 px-2 py-0.5 rounded flex items-center">
+                                                          <Lightbulb size={10} className="mr-1"/> {log.hintsUsed}
+                                                      </span>
+                                                  )}
+                                              </div>
+                                          ) : (
+                                              <div className={`text-xs font-bold mt-1 ${log.errors > 0 ? 'text-red-500' : 'text-green-500'}`}>
+                                                  {log.errors} Errors
+                                              </div>
+                                          )}
+                                      </li>
+                                  ))}
+                              </ul>
+                          )}
+                      </div>
+
+                      {/* Details */}
+                      <div className="w-full md:w-2/3 bg-gray-50 p-6 overflow-y-auto">
+                          {selectedLog ? (
+                              <div>
+                                  <h3 className="text-lg font-bold text-gray-800 mb-4">Session Details</h3>
+                                  
+                                  <div className="flex gap-4 mb-4">
+                                      <div className="bg-white p-3 rounded border text-sm flex-1">
+                                          <span className="text-gray-500 block">Duration</span>
+                                          <span className="font-bold text-rice-blue">{selectedLog.totalDuration ? `${selectedLog.totalDuration}s` : 'N/A'}</span>
+                                      </div>
+                                      <div className="bg-white p-3 rounded border text-sm flex-1">
+                                          <span className="text-gray-500 block">Avg Response</span>
+                                          <span className="font-bold text-rice-blue">{selectedLog.avgResponseTime ? `${selectedLog.avgResponseTime}s` : 'N/A'}</span>
+                                      </div>
+                                  </div>
+
+                                  {/* BIO-LEXICON SPECIAL VIEW */}
+                                  {selectedLog.game === "Bio-Lexicon" && (
+                                      <div className="bg-white p-4 rounded-xl border border-gray-200 mb-4 space-y-3">
+                                          <div className="flex items-center gap-2 text-gray-700">
+                                              <Lightbulb size={18} className="text-yellow-500"/>
+                                              <strong>Hints Used:</strong> {selectedLog.hintsUsed || 0}
+                                          </div>
+                                          <div className="flex items-center gap-2 text-gray-700">
+                                              <Eye size={18} className={selectedLog.didRevealAll ? "text-red-500" : "text-green-500"}/>
+                                              <strong>Completion Status:</strong> 
+                                              {selectedLog.didRevealAll ? (
+                                                  <span className="text-red-600 font-bold">Revealed All (Did not solve manually)</span>
+                                              ) : (
+                                                  <span className="text-green-600 font-bold">Solved Manually</span>
+                                              )}
+                                          </div>
+                                      </div>
+                                  )}
+
+                                  <div className="space-y-3">
+                                      {selectedLog.details && selectedLog.details.length > 0 ? selectedLog.details.map((step, idx) => (
+                                          <div key={idx} className={`p-3 rounded-lg border flex justify-between items-center ${step.correct ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
+                                              <div>
+                                                  <span className="font-bold text-gray-700 block mb-1">{step.step}</span>
+                                                  {!step.correct && (
+                                                      <span className="text-xs text-red-600">You chose: <strong>{step.userChoice}</strong> | Correct: <strong>{step.expected}</strong></span>
+                                                  )}
+                                                  {step.correct && (
+                                                      <span className="text-xs text-green-600 font-medium">✅ {step.userChoice}</span>
+                                                  )}
+                                              </div>
+                                              <div className="font-bold text-sm">
+                                                  {step.correct ? <span className="text-green-600">Correct</span> : <span className="text-red-600">Incorrect</span>}
+                                              </div>
+                                          </div>
+                                      )) : (
+                                          <div className="text-gray-500 italic">
+                                              {selectedLog.game === "Bio-Lexicon" ? "Crossword puzzle sessions do not track step-by-step history." : "No detailed steps available."}
+                                          </div>
+                                      )}
+                                  </div>
+                              </div>
+                          ) : (
+                              <div className="h-full flex items-center justify-center text-gray-400">
+                                  Select a session to view play-by-play details.
+                              </div>
+                          )}
+                      </div>
+                  </div>
+              </div>
+          </div>
+      )}
     </div>
   );
 };

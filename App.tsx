@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Auth } from './components/Auth';
 import { Lobby } from './components/Lobby';
 import { GameRoom } from './components/GameRoom';
@@ -6,37 +6,71 @@ import { Dashboard } from './components/Dashboard';
 import { CourseSelection } from './components/CourseSelection';
 import { RoomSetup } from './components/RoomSetup';
 import { User, UserRole, Course } from './types';
+import { closeGameRoom } from './services/storageService';
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [isRoomReady, setIsRoomReady] = useState(false);
+  const [isInGame, setIsInGame] = useState(false);
+
+  // Global Listener for Room Disconnection (The "Survivor" Logic)
+  useEffect(() => {
+      if (!activeRoomId) return;
+
+      const handleStorage = (e: StorageEvent) => {
+          if (e.key === `oasus_game_state_${activeRoomId}`) {
+              // CASE 1: Room Deleted Abruptly (newValue is null)
+              if (!e.newValue) {
+                  alert("The game room was closed. Returning to menu.");
+                  handleForceExit();
+                  return;
+              }
+
+              // CASE 2: Room Explicitly Closed
+              const newState = JSON.parse(e.newValue);
+              if (newState.status === 'ROOM_CLOSED') {
+                  const closer = newState.closedBy || "Partner";
+                  // Avoid alert if I am the one who closed it (logout handler covers this, but just in case)
+                  if (user && closer !== user.username) {
+                       alert(`Player ${closer} disconnected. Returning to menu.`);
+                       handleForceExit();
+                  }
+              }
+          }
+      };
+      
+      window.addEventListener('storage', handleStorage);
+      return () => window.removeEventListener('storage', handleStorage);
+  }, [activeRoomId, user]);
+
+  const handleForceExit = () => {
+      // Return to Course Selection Screen
+      setActiveRoomId(null);
+      setIsRoomReady(false);
+      setIsInGame(false);
+      setSelectedCourse(null);
+  };
 
   const handleLogout = () => {
+    // 1. Check if active room exists and perform Close Protocol
+    if (activeRoomId && user) {
+        closeGameRoom(activeRoomId, user.username);
+    }
+
+    // 2. Perform standard logout cleanup
     setUser(null);
     setActiveRoomId(null);
     setSelectedCourse(null);
     setIsRoomReady(false);
+    setIsInGame(false);
   };
 
   const handleExitGame = (course?: Course) => {
-    // When exiting a game, we stay in the Dashboard (Lobby) but clear the active Game view if needed.
-    // However, App.tsx renders GameRoom if activeRoomId is present AND isRoomReady.
-    // Actually, in the new flow, we keep activeRoomId because that's the session ID.
-    // We need a way to distinguish "In Lobby" vs "In Game".
-    // Let's add an explicit state for "In Game Mode".
     setIsInGame(false);
   };
   
-  const [isInGame, setIsInGame] = useState(false);
-
-  const handleBackToCourses = () => {
-    setSelectedCourse(null);
-    setActiveRoomId(null);
-    setIsRoomReady(false);
-  }
-
   // 1. Not Logged In
   if (!user) {
     return <Auth onLogin={setUser} />;
@@ -50,11 +84,11 @@ function App() {
   // 3. Course Selection
   if (!selectedCourse) {
       return (
-          <CourseSelection onSelect={setSelectedCourse} />
+          <CourseSelection onSelect={setSelectedCourse} user={user} />
       );
   }
 
-  // 4. Room Setup (New Step)
+  // 4. Room Setup
   if (!isRoomReady) {
       return (
           <RoomSetup 
@@ -69,7 +103,7 @@ function App() {
       );
   }
 
-  // 5. Game View (Actually Playing)
+  // 5. Game View
   if (isInGame && activeRoomId) {
     return (
       <GameRoom 
@@ -80,7 +114,7 @@ function App() {
     );
   }
 
-  // 6. Course Dashboard (Lobby) - Default after Room Setup
+  // 6. Lobby
   return (
     <Lobby 
       user={user} 

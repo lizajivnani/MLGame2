@@ -89,6 +89,12 @@ export const generateCrossword = (course: Course, topic: string): CrosswordLevel
         if (selectedWords.length > 8) break; // Limit ribs
     }
 
+    // SAVE TO GLOBAL STATE
+    if (window.activePuzzleState) {
+        window.activePuzzleState.grid = grid;
+        window.activePuzzleState.isRevealed = false;
+    }
+
     return {
         gridSize,
         words: selectedWords

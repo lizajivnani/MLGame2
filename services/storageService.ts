@@ -1,4 +1,4 @@
-import { User, Room, GameState, GameSequence, Course, UserRole, GameMode, CrosswordLevel } from '../types';
+import { User, Room, GameState, GameSequence, Course, UserRole, GameMode, CrosswordLevel, SessionStepLog, SessionLog } from '../types';
 
 const KEYS = {
   USERS: 'oasus_users',
@@ -8,6 +8,10 @@ const KEYS = {
 
 // --- User Management ---
 
+export const initializeMockData = () => {
+    // Requirements changed: No mock data seeding.
+};
+
 export const registerUser = (username: string, password?: string): boolean => {
   const users = getUsers();
   if (users.find(u => u.username === username)) return false;
@@ -15,7 +19,8 @@ export const registerUser = (username: string, password?: string): boolean => {
   users.push({ 
     username, 
     password, 
-    role: UserRole.STUDENT,
+    role: UserRole.STUDENT, // Crucial for Tutor Dashboard filtering
+    sessionHistory: [],
     stats: {
       totalPoints: 0,
       bios201Attempts: 0,
@@ -25,7 +30,8 @@ export const registerUser = (username: string, password?: string): boolean => {
       missedConcepts: {},
       totalErrors: 0,
       totalTimeSeconds: 0,
-      sessionsPlayed: 0
+      sessionsPlayed: 0,
+      totalClicks: 0
     }
   });
   localStorage.setItem(KEYS.USERS, JSON.stringify(users));
@@ -33,14 +39,16 @@ export const registerUser = (username: string, password?: string): boolean => {
 };
 
 export const loginUser = (username: string, password?: string): User | null => {
+  // Hardcoded Tutor Credentials (Hidden from UI)
   if (username === 'tutor') {
-    if (password === 'rice_bios') {
+    if (password === 'admin') {
       return { 
         username: 'tutor', 
-        role: UserRole.TUTOR, 
+        role: UserRole.TUTOR,
+        sessionHistory: [], 
         stats: { 
             totalPoints: 0, bios201Attempts: 0, bios201Correct: 0, bios344Attempts: 0, bios344Correct: 0, missedConcepts: {},
-            totalErrors: 0, totalTimeSeconds: 0, sessionsPlayed: 0
+            totalErrors: 0, totalTimeSeconds: 0, sessionsPlayed: 0, totalClicks: 0
         } 
       };
     }
@@ -61,17 +69,38 @@ export const getUsers = (): User[] => {
   const users = str ? JSON.parse(str) : [];
   return users.map((u: any) => ({
     ...u,
+    sessionHistory: u.sessionHistory || [], // Ensure array exists
     stats: {
         ...u.stats,
         totalErrors: u.stats.totalErrors || 0,
         totalTimeSeconds: u.stats.totalTimeSeconds || 0,
-        sessionsPlayed: u.stats.sessionsPlayed || 0
+        sessionsPlayed: u.stats.sessionsPlayed || 0,
+        totalClicks: u.stats.totalClicks || 0
     }
   }));
 };
 
+export const sendIntervention = (username: string, message: string) => {
+    const users = getUsers();
+    const idx = users.findIndex(u => u.username === username);
+    if (idx !== -1) {
+        users[idx].interventionMessage = message;
+        localStorage.setItem(KEYS.USERS, JSON.stringify(users));
+    }
+};
+
+export const clearIntervention = (username: string) => {
+    const users = getUsers();
+    const idx = users.findIndex(u => u.username === username);
+    if (idx !== -1) {
+        delete users[idx].interventionMessage;
+        localStorage.setItem(KEYS.USERS, JSON.stringify(users));
+    }
+};
+
 // --- Analytics & Game End ---
 
+// Original function kept for Lexicon (shared stats)
 export const updateGameResult = (roomId: string, winners: string[], course: Course, mistakes: string[]) => {
   const users = getUsers();
   let usersUpdated = false;
@@ -84,6 +113,7 @@ export const updateGameResult = (roomId: string, winners: string[], course: Cour
       user.stats.sessionsPlayed += 1;
       user.stats.totalTimeSeconds += 30;
       user.stats.totalErrors += mistakes.length;
+      user.stats.totalClicks = (user.stats.totalClicks || 0) + 15 + mistakes.length;
 
       if (course === 'BIOS 201') {
         user.stats.bios201Attempts += 1;
@@ -96,6 +126,8 @@ export const updateGameResult = (roomId: string, winners: string[], course: Cour
       mistakes.forEach(topic => {
         user.stats.missedConcepts[topic] = (user.stats.missedConcepts[topic] || 0) + 1;
       });
+      
+      // Removed Legacy Log push from here to avoid duplication with saveCrosswordSession
     }
   });
 
@@ -104,19 +136,137 @@ export const updateGameResult = (roomId: string, winners: string[], course: Cour
   }
 };
 
+// New function for Standard Mode (Individual Stats)
+export const saveStandardLevelStats = (
+    username: string, 
+    course: Course, 
+    mistakes: string[], 
+    totalClicks: number, 
+    errors: number,
+    topic: string,
+    levelIndex: number,
+    sessionDetails: SessionStepLog[],
+    totalDuration: number // New: Seconds
+) => {
+  const users = getUsers();
+  const user = users.find(u => u.username === username);
+  
+  if (user) {
+    user.stats.totalPoints += 100;
+    user.stats.sessionsPlayed += 1;
+    user.stats.totalTimeSeconds += totalDuration;
+    user.stats.totalErrors += errors;
+    user.stats.totalClicks = (user.stats.totalClicks || 0) + totalClicks;
+
+    if (course === 'BIOS 201') {
+      user.stats.bios201Attempts += 1;
+      user.stats.bios201Correct += 1;
+    } else {
+      user.stats.bios344Attempts += 1;
+      user.stats.bios344Correct += 1;
+    }
+
+    mistakes.forEach(prompt => {
+      user.stats.missedConcepts[prompt] = (user.stats.missedConcepts[prompt] || 0) + 1;
+    });
+
+    // Calculate Avg Response Time (Duration / Interactions)
+    const avgTime = totalClicks > 0 ? parseFloat((totalDuration / totalClicks).toFixed(2)) : 0;
+
+    // --- DETAILED SESSION LOGGING ---
+    const log: SessionLog = {
+        id: Date.now(),
+        date: new Date().toLocaleString(),
+        course: course, // PERSIST COURSE
+        game: course === Course.BIOS201 ? "Pathway Builder" : "Gene Mapper",
+        category: topic,
+        level: `Level ${levelIndex + 1}`,
+        totalClicks: totalClicks,
+        errors: errors,
+        details: sessionDetails,
+        totalDuration: parseFloat(totalDuration.toFixed(1)),
+        avgResponseTime: avgTime
+    };
+    
+    // Add to history (newest first)
+    if (!user.sessionHistory) user.sessionHistory = [];
+    user.sessionHistory.unshift(log);
+
+    localStorage.setItem(KEYS.USERS, JSON.stringify(users));
+  }
+};
+
+// Specific function for Bio-Lexicon logging
+export const saveCrosswordSession = (
+    username: string,
+    course: Course,
+    topic: string,
+    levelIndex: number,
+    hintsUsed: number,
+    didRevealAll: boolean,
+    completed: boolean,
+    totalDuration: number, // New
+    wordCount: number // New: To calculate avg time per word
+) => {
+    console.log(`[Storage] Attempting to save session for ${username}...`);
+
+    // 1. FRESH READ: Get the latest user data directly from storage
+    const users = getUsers(); // Reads directly from localStorage
+    const userIndex = users.findIndex(u => u.username === username);
+    
+    if (userIndex !== -1) {
+        const user = users[userIndex];
+
+        // 2. Update Stats
+        if (completed && !didRevealAll) {
+            user.stats.totalPoints += 100;
+        }
+        user.stats.sessionsPlayed += 1;
+        user.stats.totalTimeSeconds += totalDuration;
+        
+        // Calculate Avg Time Per Word
+        const avgTime = wordCount > 0 ? parseFloat((totalDuration / wordCount).toFixed(2)) : 0;
+
+        // 3. Prepare Log Entry
+        const log: SessionLog = {
+            id: Date.now(),
+            date: new Date().toLocaleString(),
+            course: course, // PERSIST COURSE
+            game: "Bio-Lexicon",
+            category: topic,
+            level: `Level ${levelIndex + 1}`,
+            totalClicks: 0, 
+            errors: 0, 
+            details: [],
+            hintsUsed: hintsUsed || 0,
+            didRevealAll: didRevealAll,
+            totalDuration: parseFloat(totalDuration.toFixed(1)),
+            avgResponseTime: avgTime
+        };
+
+        if (!user.sessionHistory) user.sessionHistory = [];
+        user.sessionHistory.unshift(log);
+        
+        // 4. WRITE BACK
+        users[userIndex] = user;
+        localStorage.setItem(KEYS.USERS, JSON.stringify(users));
+        console.log(`[Storage] Session saved successfully for: ${username}`);
+    } else {
+        console.error(`[Storage] User ${username} not found in database.`);
+    }
+}
+
 export const finishRoom = (roomId: string) => {
-  // We don't delete the room in named sessions, just set status to WAITING or maintain it
-  // But for the game loop, we must clear the GameState data to prevent auto-rejoin loops
   const state = getGameState(roomId);
   if (state) {
       const resetState: GameState = {
           ...state,
           currentStep: 0,
           winner: undefined,
-          status: 'playing', // Reset status so it doesn't stay finished
+          status: 'playing', 
           history: [],
-          sequenceData: [], // Clear sequence to stop Lobby loop
-          generatedLevel: undefined, // Clear level to stop Lobby loop
+          sequenceData: [], 
+          generatedLevel: undefined,
           crosswordState: state.crosswordState ? {} : undefined
       };
       updateGameState(resetState);
@@ -135,7 +285,7 @@ export const createNamedRoom = (roomName: string, host: string, course: Course):
     if (rooms.find(r => r.name === roomName)) return null; // Exists
 
     const newRoom: Room = {
-        id: roomName, // ID is the name for simplicity in this requirement
+        id: roomName,
         name: roomName,
         host,
         course,
@@ -168,7 +318,7 @@ export const joinNamedRoom = (roomName: string, guest: string): Room | null => {
     rooms[roomIndex] = room;
     localStorage.setItem(KEYS.ACTIVE_GAMES, JSON.stringify(rooms));
 
-    // Also update/init GameState if it exists to ensure P2 is synced immediately
+    // Also update/init GameState
     const stateKey = KEYS.GAME_PREFIX + room.id;
     const stateStr = localStorage.getItem(stateKey);
     if (stateStr) {
@@ -195,8 +345,6 @@ export const setupGameInRoom = (roomId: string, topic: string, mode: GameMode, s
     // Update/Create Game State
     let currentState = getGameState(roomId);
     
-    // If state doesn't exist, create it. If it does, update it.
-    // Preserving players is critical.
     const p1 = rooms[roomIndex].host;
     const p2 = rooms[roomIndex].p2 || '';
 
@@ -204,11 +352,11 @@ export const setupGameInRoom = (roomId: string, topic: string, mode: GameMode, s
         roomId,
         p1,
         p2,
-        turn: p1, // Host starts
+        turn: p1,
         currentStep: 0,
         levelIndex: 0,
         topic,
-        status: 'playing', // Explicitly start playing
+        status: 'playing',
         sequenceData: sequence?.steps || [],
         history: [],
         crosswordState: mode === GameMode.LEXICON ? {} : undefined,
@@ -230,13 +378,27 @@ export const updateGameState = (state: GameState) => {
   localStorage.setItem(KEYS.GAME_PREFIX + state.roomId, JSON.stringify(state));
 };
 
-export const initializeGameSequence = (roomId: string, sequence: GameSequence) => {
-  const state = getGameState(roomId);
-  if (state) {
-    state.sequenceData = sequence.steps;
-    state.status = 'playing';
-    updateGameState(state);
-  }
+export const closeGameRoom = (roomId: string, closedBy: string) => {
+    const state = getGameState(roomId);
+    if (state) {
+        // 1. Mark as closed
+        const closingState: GameState = {
+            ...state,
+            status: 'ROOM_CLOSED',
+            closedBy: closedBy
+        };
+        updateGameState(closingState);
+        
+        // 2. Remove from active list immediately
+        const rooms = getRooms();
+        const newRooms = rooms.filter(r => r.id !== roomId);
+        localStorage.setItem(KEYS.ACTIVE_GAMES, JSON.stringify(newRooms));
+        
+        // 3. Delete state after delay to ensure event propagates
+        setTimeout(() => {
+            localStorage.removeItem(KEYS.GAME_PREFIX + roomId);
+        }, 500);
+    }
 };
 
 export const moveToNextLevel = (roomId: string, nextLevelIndex: number, nextSequence: GameSequence): GameState | null => {
@@ -249,10 +411,10 @@ export const moveToNextLevel = (roomId: string, nextLevelIndex: number, nextSequ
     currentStep: 0,
     sequenceData: nextSequence?.steps || [],
     history: [],
-    winner: undefined, // Clears the win modal
-    status: 'playing', // Reset to playing for next level
-    turn: state.p1, // Reset turn to Host
-    crosswordState: state.crosswordState ? {} : undefined // Reset crossword grid
+    winner: undefined,
+    status: 'playing',
+    turn: state.p1,
+    crosswordState: state.crosswordState ? {} : undefined
   };
   updateGameState(newState);
   return newState;

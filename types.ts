@@ -1,3 +1,4 @@
+
 export enum UserRole {
   STUDENT = 'STUDENT',
   TUTOR = 'TUTOR',
@@ -24,6 +25,31 @@ export enum GameStatus {
   FINISHED = 'FINISHED',
 }
 
+export interface SessionStepLog {
+  step: string;
+  correct: boolean;
+  userChoice: string;
+  expected?: string; // Correct answer for this step
+}
+
+export interface SessionLog {
+  id: number;
+  date: string;
+  course?: Course; // New: Explicit course tracking
+  game: string; // "Pathway Builder" | "Gene Mapper" | "Bio-Lexicon"
+  category: string;
+  level: string;
+  totalClicks: number;
+  errors: number;
+  details: SessionStepLog[];
+  // Bio-Lexicon Specifics
+  hintsUsed?: number;
+  didRevealAll?: boolean;
+  // Performance Metrics
+  avgResponseTime?: number; // Seconds per move/word
+  totalDuration?: number; // Total seconds for session
+}
+
 export interface UserStats {
   totalPoints: number;
   bios201Attempts: number;
@@ -33,7 +59,8 @@ export interface UserStats {
   missedConcepts: Record<string, number>;
   // New Metrics
   totalErrors: number;
-  totalTimeSeconds: number; // For calculating avg response time
+  totalTimeSeconds: number; // For calculating avg response time (Legacy accumulator)
+  totalClicks?: number; // For percentage based error rate
   sessionsPlayed: number;
 }
 
@@ -42,6 +69,8 @@ export interface User {
   password?: string;
   role: UserRole;
   stats: UserStats;
+  interventionMessage?: string; // Message from Tutor
+  sessionHistory: SessionLog[]; // New: Detailed history
 }
 
 export interface SequenceStep {
@@ -93,7 +122,8 @@ export interface GameState {
   sequenceData: SequenceStep[];
   history: string[]; 
   winner?: string; 
-  status?: 'playing' | 'finished' | 'level_complete'; // Explicit game state status
+  status?: 'playing' | 'finished' | 'level_complete' | 'revealed' | 'REVEAL_ALL_TRIGGERED' | 'ROOM_CLOSED'; // Explicit game state status
+  closedBy?: string; // Tracks who initiated the room closure
   crosswordState?: Record<string, string>;
   // Dynamic Data
   generatedLevel?: CrosswordLevel;
