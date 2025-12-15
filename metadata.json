@@ -1,0 +1,5 @@
+{
+  "name": "OASUS Collaborative Learning",
+  "description": "A real-time multiplayer educational game for Rice University BIOS courses using local storage synchronization.",
+  "requestFramePermissions": []
+}
